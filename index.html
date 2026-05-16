@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>圖片去背與手動裁切工具</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+        .canvas-container { 
+            position: relative; 
+            background-image: linear-gradient(45deg, #e5e7eb 25%, transparent 25%), 
+                              linear-gradient(-45deg, #e5e7eb 25%, transparent 25%), 
+                              linear-gradient(45deg, transparent 75%, #e5e7eb 75%), 
+                              linear-gradient(-45deg, transparent 75%, #e5e7eb 75%);
+            background-size: 20px 20px;
+            background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+            border-radius: 12px;
+            overflow: hidden;
+            cursor: crosshair;
+        }
+        input[type="range"] { accent-color: #3b82f6; }
+        .loader {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #3b82f6;
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+    <div class="max-w-6xl mx-auto">
+        <header class="mb-8 text-center">
+            <h1 class="text-3xl font-bold text-gray-800 mb-2">手動裁切與去背工具</h1>
+            <p class="text-gray-500">上傳圖片後，可直接拖動藍色線條調整裁切位置</p>
+        </header>
+
+        <main class="grid grid-cols-1 lg:grid-cols-4 gap-8">
+            <aside class="lg:col-span-1 space-y-6 bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+                <section>
+                    <label class="block text-sm font-semibold text-gray-700 mb-2">1. 上傳圖片</label>
+                    <div class="relative group">
+                        <input type="file" id="imageInput" accept="image/*" class="hidden">
+                        <label for="imageInput" class="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-gray-300 rounded-xl cursor-pointer hover:border-blue-500 hover:bg-blue-50 transition-all">
+                            <svg class="w-8 h-8 text-gray-400 group-hover:text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+                            <span class="mt-2 text-sm text-gray-500">點擊上傳圖檔</span>
+                        </label>
+                    </div>
+                </section>
+
+                <section class="space-y-4">
+                    <label class="block text-sm font-semibold text-gray-700">2. 參數設定</label>
+                    
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span>行數 (Rows)</span>
+                            <span id="rowsVal" class="font-bold text-blue-600">4</span>
+                        </div>
+                        <input type="range" id="rowsInput" min="1" max="10" value="4" class="w-full">
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span>列數 (Cols)</span>
+                            <span id="colsVal" class="font-bold text-blue-600">4</span>
+                        </div>
+                        <input type="range" id="colsInput" min="1" max="10" value="4" class="w-full">
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span>去背容許值</span>
+                            <span id="toleranceVal" class="font-bold text-blue-600">30</span>
+                        </div>
+                        <input type="range" id="toleranceInput" min="0" max="150" value="30" class="w-full">
+                    </div>
+                </section>
+
+                <div class="p-3 bg-blue-50 rounded-lg border border-blue-100">
+                    <p class="text-xs text-blue-700 leading-relaxed">
+                        💡 <strong>提示：</strong> 您可以直接在預覽圖上<strong>拖動藍色線條</strong>來調整裁切位置。
+                    </p>
+                </div>
+
+                <button id="downloadBtn" disabled class="w-full py-3 bg-blue-600 text-white rounded-xl font-semibold opacity-50 cursor-not-allowed hover:bg-blue-700 transition-colors flex items-center justify-center gap-2">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                    打包 ZIP 下載
+                </button>
+
+                <div id="statusMsg" class="text-sm text-center hidden p-3 rounded-lg"></div>
+            </aside>
+
+            <section class="lg:col-span-3">
+                <div class="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 min-h-[500px] flex flex-col">
+                    <div class="flex items-center justify-between mb-4">
+                        <h2 class="text-lg font-semibold text-gray-700">即時預覽與編輯</h2>
+                        <div id="imageInfo" class="text-sm text-gray-400">尚未上傳圖片</div>
+                    </div>
+                    <div id="container" class="canvas-container flex-grow flex items-center justify-center border border-gray-200">
+                        <canvas id="previewCanvas" class="max-w-full max-h-full shadow-lg transition-shadow"></canvas>
+                        <div id="noImageOverlay" class="absolute inset-0 flex items-center justify-center text-gray-400 bg-gray-50 pointer-events-none">
+                            等待圖片上傳...
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script>
+        const imageInput = document.getElementById('imageInput');
+        const rowsInput = document.getElementById('rowsInput');
+        const colsInput = document.getElementById('colsInput');
+        const toleranceInput = document.getElementById('toleranceInput');
+        const downloadBtn = document.getElementById('downloadBtn');
+        const previewCanvas = document.getElementById('previewCanvas');
+        const ctx = previewCanvas.getContext('2d');
+        const statusMsg = document.getElementById('statusMsg');
+        const noImageOverlay = document.getElementById('noImageOverlay');
+
+        let originalImage = null;
+        let rowLines = []; // 存儲行線條的 Y 比例 (0~1)
+        let colLines = []; // 存儲列線條的 X 比例 (0~1)
+        
+        // 互動狀態
+        let draggingLine = null; // { type: 'row'|'col', index: number }
+        const HIT_RADIUS = 10; // 點擊感應範圍 (像素)
+
+        const updateUI = () => {
+            document.getElementById('rowsVal').textContent = rowsInput.value;
+            document.getElementById('colsVal').textContent = colsInput.value;
+            document.getElementById('toleranceVal').textContent = toleranceInput.value;
+        };
+
+        const showStatus = (msg, type = 'info') => {
+            statusMsg.textContent = msg;
+            statusMsg.className = `text-sm text-center p-3 rounded-lg ${type === 'error' ? 'bg-red-50 text-red-600' : 'bg-blue-50 text-blue-600'}`;
+            statusMsg.classList.remove('hidden');
+        };
+
+        // 初始化線條位置（等分）
+        const initLines = () => {
+            const rows = parseInt(rowsInput.value);
+            const cols = parseInt(colsInput.value);
+            
+            rowLines = [];
+            for (let i = 1; i < rows; i++) rowLines.push(i / rows);
+            
+            colLines = [];
+            for (let j = 1; j < cols; j++) colLines.push(j / cols);
+        };
+
+        const processImage = () => {
+            if (!originalImage) return;
+
+            const w = originalImage.width;
+            const h = originalImage.height;
+            previewCanvas.width = w;
+            previewCanvas.height = h;
+
+            // 1. 繪製並去背
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = w;
+            tempCanvas.height = h;
+            const tempCtx = tempCanvas.getContext('2d');
+            tempCtx.drawImage(originalImage, 0, 0);
+            
+            const imageData = tempCtx.getImageData(0, 0, w, h);
+            const data = imageData.data;
+            const refR = data[0], refG = data[1], refB = data[2];
+            const tolerance = parseInt(toleranceInput.value);
+
+            for (let i = 0; i < data.length; i += 4) {
+                const diff = Math.sqrt(
+                    Math.pow(data[i] - refR, 2) + 
+                    Math.pow(data[i+1] - refG, 2) + 
+                    Math.pow(data[i+2] - refB, 2)
+                );
+                if (diff < tolerance) data[i + 3] = 0;
+            }
+            tempCtx.putImageData(imageData, 0, 0);
+
+            // 2. 顯示到主畫布
+            ctx.clearRect(0, 0, w, h);
+            ctx.drawImage(tempCanvas, 0, 0);
+
+            // 3. 繪製裁切線
+            ctx.lineWidth = Math.max(2, w / 300);
+            
+            // 繪製列線 (垂直線)
+            colLines.forEach((xPos, idx) => {
+                const x = xPos * w;
+                const isActive = draggingLine && draggingLine.type === 'col' && draggingLine.index === idx;
+                ctx.strokeStyle = isActive ? '#ef4444' : '#3b82f6';
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, h);
+                ctx.stroke();
+                
+                // 箭頭提示 (僅在互動時)
+                if (isActive) {
+                    drawHandle(x, h/2, 'col');
+                }
+            });
+
+            // 繪製行線 (水平線)
+            rowLines.forEach((yPos, idx) => {
+                const y = yPos * h;
+                const isActive = draggingLine && draggingLine.type === 'row' && draggingLine.index === idx;
+                ctx.strokeStyle = isActive ? '#ef4444' : '#3b82f6';
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(w, y);
+                ctx.stroke();
+
+                if (isActive) {
+                    drawHandle(w/2, y, 'row');
+                }
+            });
+
+            downloadBtn.disabled = false;
+            downloadBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+            noImageOverlay.classList.add('hidden');
+        };
+
+        const drawHandle = (x, y, type) => {
+            ctx.fillStyle = '#ef4444';
+            ctx.beginPath();
+            ctx.arc(x, y, 10, 0, Math.PI * 2);
+            ctx.fill();
+        };
+
+        const getMousePos = (e) => {
+            const rect = previewCanvas.getBoundingClientRect();
+            const scaleX = previewCanvas.width / rect.width;
+            const scaleY = previewCanvas.height / rect.height;
+            return {
+                x: (e.clientX - rect.left) * scaleX,
+                y: (e.clientY - rect.top) * scaleY,
+                rawX: e.clientX - rect.left,
+                rawY: e.clientY - rect.top,
+                rectW: rect.width,
+                rectH: rect.height
+            };
+        };
+
+        const handleMouseDown = (e) => {
+            if (!originalImage) return;
+            const pos = getMousePos(e);
+            const w = previewCanvas.width;
+            const h = previewCanvas.height;
+
+            // 檢查是否點到列線
+            for (let i = 0; i < colLines.length; i++) {
+                if (Math.abs(pos.x - colLines[i] * w) < HIT_RADIUS * (w / pos.rectW)) {
+                    draggingLine = { type: 'col', index: i };
+                    return;
+                }
+            }
+
+            // 檢查是否點到行線
+            for (let i = 0; i < rowLines.length; i++) {
+                if (Math.abs(pos.y - rowLines[i] * h) < HIT_RADIUS * (h / pos.rectH)) {
+                    draggingLine = { type: 'row', index: i };
+                    return;
+                }
+            }
+        };
+
+        const handleMouseMove = (e) => {
+            if (!originalImage) return;
+            const pos = getMousePos(e);
+            const w = previewCanvas.width;
+            const h = previewCanvas.height;
+
+            if (draggingLine) {
+                if (draggingLine.type === 'col') {
+                    colLines[draggingLine.index] = Math.max(0.01, Math.min(0.99, pos.x / w));
+                } else {
+                    rowLines[draggingLine.index] = Math.max(0.01, Math.min(0.99, pos.y / h));
+                }
+                processImage();
+            } else {
+                // 改變滑鼠指標樣式
+                let onLine = false;
+                for (let xPos of colLines) {
+                    if (Math.abs(pos.x - xPos * w) < HIT_RADIUS * (w / pos.rectW)) {
+                        previewCanvas.style.cursor = 'col-resize';
+                        onLine = true;
+                        break;
+                    }
+                }
+                if (!onLine) {
+                    for (let yPos of rowLines) {
+                        if (Math.abs(pos.y - yPos * h) < HIT_RADIUS * (h / pos.rectH)) {
+                            previewCanvas.style.cursor = 'row-resize';
+                            onLine = true;
+                            break;
+                        }
+                    }
+                }
+                if (!onLine) previewCanvas.style.cursor = 'crosshair';
+            }
+        };
+
+        const stopDragging = () => {
+            draggingLine = null;
+            processImage();
+        };
+
+        imageInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const img = new Image();
+                img.onload = () => {
+                    originalImage = img;
+                    document.getElementById('imageInfo').textContent = `${img.width} x ${img.height} px`;
+                    initLines();
+                    processImage();
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        rowsInput.addEventListener('input', () => { updateUI(); initLines(); processImage(); });
+        colsInput.addEventListener('input', () => { updateUI(); initLines(); processImage(); });
+        toleranceInput.addEventListener('input', () => { updateUI(); processImage(); });
+
+        previewCanvas.addEventListener('mousedown', handleMouseDown);
+        window.addEventListener('mousemove', handleMouseMove);
+        window.addEventListener('mouseup', stopDragging);
+
+        // 手機觸控支援
+        previewCanvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            handleMouseDown(e.touches[0]);
+        }, { passive: false });
+        previewCanvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            handleMouseMove(e.touches[0]);
+        }, { passive: false });
+        previewCanvas.addEventListener('touchend', stopDragging);
+
+        downloadBtn.addEventListener('click', async () => {
+            if (!originalImage) return;
+
+            downloadBtn.disabled = true;
+            downloadBtn.innerHTML = `<span class="loader"></span> 打包中...`;
+            showStatus('正在依照手動設定裁切...');
+
+            try {
+                const zip = new JSZip();
+                const w = originalImage.width;
+                const h = originalImage.height;
+
+                // 排序並加入邊界座標
+                const xCoordinates = [0, ...colLines.map(v => v * w).sort((a, b) => a - b), w];
+                const yCoordinates = [0, ...rowLines.map(v => v * h).sort((a, b) => a - b), h];
+
+                // 獲取乾淨的去背圖像 (無網格)
+                const tempCanvas = document.createElement('canvas');
+                tempCanvas.width = w;
+                tempCanvas.height = h;
+                const tempCtx = tempCanvas.getContext('2d');
+                tempCtx.drawImage(originalImage, 0, 0);
+                const fullData = tempCtx.getImageData(0, 0, w, h);
+                const refR = fullData.data[0], refG = fullData.data[1], refB = fullData.data[2];
+                const tolerance = parseInt(toleranceInput.value);
+                for (let i = 0; i < fullData.data.length; i += 4) {
+                    const diff = Math.sqrt(Math.pow(fullData.data[i]-refR,2)+Math.pow(fullData.data[i+1]-refG,2)+Math.pow(fullData.data[i+2]-refB,2));
+                    if (diff < tolerance) fullData.data[i + 3] = 0;
+                }
+                tempCtx.putImageData(fullData, 0, 0);
+
+                const offscreen = document.createElement('canvas');
+                const offCtx = offscreen.getContext('2d');
+
+                // 遍歷所有區塊
+                for (let r = 0; r < yCoordinates.length - 1; r++) {
+                    for (let c = 0; c < xCoordinates.length - 1; c++) {
+                        const startX = xCoordinates[c];
+                        const startY = yCoordinates[r];
+                        const cellW = xCoordinates[c+1] - startX;
+                        const cellH = yCoordinates[r+1] - startY;
+
+                        offscreen.width = cellW;
+                        offscreen.height = cellH;
+                        offCtx.clearRect(0, 0, cellW, cellH);
+                        offCtx.drawImage(tempCanvas, startX, startY, cellW, cellH, 0, 0, cellW, cellH);
+                        
+                        const blob = await new Promise(resolve => offscreen.toBlob(resolve, 'image/png'));
+                        zip.file(`crop_${r+1}_${c+1}.png`, blob);
+                    }
+                }
+
+                const content = await zip.generateAsync({ type: 'blob' });
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(content);
+                link.download = `manual_crops_${Date.now()}.zip`;
+                link.click();
+                
+                showStatus('打包成功！已開始下載。', 'success');
+            } catch (err) {
+                console.error(err);
+                showStatus('打包過程中發生錯誤。', 'error');
+            } finally {
+                downloadBtn.disabled = false;
+                downloadBtn.innerHTML = `打包 ZIP 下載`;
+            }
+        });
+
+        // 初始化
+        updateUI();
+        initLines();
+    </script>
+</body>
+</html>
